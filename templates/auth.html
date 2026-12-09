@@ -27,8 +27,8 @@
         <label class="sr-only" for="password">Пароль</label>
         <input id="password" name="password" type="password" placeholder="Пароль"
                autocomplete="{{ 'new-password' if register else 'current-password' }}"
-               {% if register %}minlength="8"{% endif %} maxlength="128" required>
-        <button class="pill pill-primary">{{ 'Создать аккаунт' if register else 'Войти' }}</button>
+               {% if register %}minlength="8" maxlength="128"{% endif %} required>
+        <button type="submit" class="pill pill-primary">{{ 'Создать аккаунт' if register else 'Войти' }}</button>
       </form>
     </section>
     <a class="profile-link auth-switch" href="{{ url_for('site.login' if register else 'site.register') }}">
