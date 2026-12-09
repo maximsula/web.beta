@@ -347,7 +347,7 @@ input::placeholder { color: #555; opacity: 1; }
   .hero-copy { margin-top: 3.5rem; }
   .about-grid { grid-template-columns: minmax(0, 1fr); }
   .about-copy { grid-row: 1; gap: 1.1rem; }
-  .escalator { width: min(100%, 17.5rem); }
+  .escalator { width: min(100%, 17.5rem); justify-self: center; }
   .timeline h3 { margin-bottom: .15em; }
 }
 
