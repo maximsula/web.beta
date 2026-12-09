@@ -63,7 +63,7 @@ def create_app(config=None):
         raise RuntimeError("Set a valid TELEGRAM_BOT_USERNAME in .env")
 
     if app.config["TRUST_PROXY_PREFIX"]:
-        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=0, x_proto=1, x_prefix=1)
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=0, x_prefix=1)
     app.register_blueprint(site)
     return app
 
@@ -245,4 +245,5 @@ if __name__ == "__main__":
     app = create_app()
     with app.app_context():
         storage.initialize()
-    serve(app, host=os.getenv("HOST", "127.0.0.1"), port=int(os.getenv("PORT", "8000")))
+    proxy_options = {"trusted_proxy": "127.0.0.1"} if app.config["TRUST_PROXY_PREFIX"] else {}
+    serve(app, host=os.getenv("HOST", "127.0.0.1"), port=int(os.getenv("PORT", "8000")), **proxy_options)
