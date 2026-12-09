@@ -13,7 +13,8 @@
     <h1>От идеи до<br>работающего<br>бизнеса</h1>
     <p>Комплексные решения для запуска и развития<br class="desktop-break"> предпринимательских проектов</p>
     <a class="pill pill-primary" href="{{ url_for('site.profile') }}">
-      Получить консультацию <span aria-hidden="true">↗</span>
+      Получить консультацию
+      <img class="pill-icon" src="{{ url_for('static', filename='media/arrow-light.png') }}" alt="" width="43" height="43">
     </a>
   </div>
 </header>
@@ -65,7 +66,10 @@
           <li>Быстрый доступ к контактам и социальным сетям.</li>
           <li>Удобный обмен персональными и деловыми данными.</li>
         </ul>
-        <a class="pill pill-outline" href="{{ url_for('site.profile') }}">Узнать больше <span aria-hidden="true">↗</span></a>
+        <a class="pill pill-outline" href="{{ url_for('site.profile') }}">
+          Узнать больше
+          <img class="pill-icon" src="{{ url_for('static', filename='media/arrow-dark.png') }}" alt="" width="40" height="40">
+        </a>
       </div>
       <div class="id-art">
         <img src="{{ url_for('static', filename='media/beta-id-second.png') }}" alt="Тёмный вариант карточки .Beta ID" width="1134" height="658" loading="lazy" decoding="async">
@@ -84,14 +88,20 @@
       <li>Быстрый доступ к справочной информации.</li>
       <li>Помощь в поиске дальнейших юридических решений.</li>
     </ul>
-    <a class="pill pill-outline" href="{{ url_for('site.profile') }}">Узнать больше <span aria-hidden="true">↗</span></a>
+    <a class="pill pill-outline" href="{{ url_for('site.profile') }}">
+      Узнать больше
+      <img class="pill-icon" src="{{ url_for('static', filename='media/arrow-dark.png') }}" alt="" width="40" height="40">
+    </a>
   </section>
 
   <section class="wrap conversion" aria-labelledby="conversion-title">
     <div class="conversion-card">
       <h2 id="conversion-title">Есть идея? Давайте<br class="desktop-break"> превратим её в бизнес.</h2>
       <p>Расскажите о своей задумке или задаче. Мы поможем определить возможные пути реализации и подобрать подходящее направление работы.</p>
-      <a class="pill pill-primary" href="{{ url_for('site.profile') }}">Получить консультацию <span aria-hidden="true">↗</span></a>
+      <a class="pill pill-primary" href="{{ url_for('site.profile') }}">
+        Получить консультацию
+        <img class="pill-icon" src="{{ url_for('static', filename='media/arrow-light.png') }}" alt="" width="43" height="43">
+      </a>
       <p class="caption">Первый шаг к реализации вашего проекта</p>
     </div>
   </section>

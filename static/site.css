@@ -110,6 +110,7 @@ img, video { display: block; max-width: 100%; }
 .pill-outline { border-color: var(--border); background: transparent; color: var(--ink); }
 .pill-outline:hover { background: #c8c8c8; }
 .pill span { font-size: 1.12em; }
+.pill-icon { width: .875em; height: auto; flex: none; }
 
 h2 {
   font-size: clamp(2rem, 3.8vw, 4.35rem);
