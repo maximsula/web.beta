@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}.Beta ID — {{ 'регистрация' if register else 'вход' }}{% endblock %}
+{% block body %}
+<div class="profile-page">
+  <nav class="profile-navigation" aria-label="Навигация профиля">
+    <a class="wordmark" href="{{ url_for('site.home') }}" aria-label=".Beta, главная">.Beta</a>
+    <a class="profile-link" href="{{ url_for('site.home') }}">На главную</a>
+  </nav>
+  <main class="profile-main auth-main" id="main">
+    <p class="profile-mark">.Beta ID</p>
+    <h1>Profile</h1>
+    <p class="profile-lead">.Beta ID — твой виртуальный профиль</p>
+    <section class="auth-form" aria-labelledby="auth-title">
+      <a class="auth-back profile-link" href="{{ url_for('site.profile') }}">← Назад</a>
+      <h2 id="auth-title">{{ 'Создать аккаунт' if register else 'Войти в аккаунт' }}</h2>
+      {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
+      <form method="post" action="{{ url_for('site.register' if register else 'site.login') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {% if register %}
+          <label class="sr-only" for="fio">Фамилия, имя, отчество</label>
+          <input id="fio" name="fio" value="{{ request.form.get('fio', '') }}"
+                 placeholder="Фамилия, имя, отчество" autocomplete="name" maxlength="180" required>
+        {% endif %}
+        <label class="sr-only" for="email">Электронная почта</label>
+        <input id="email" name="email" type="email" value="{{ request.form.get('email', '') }}"
+               placeholder="Электронная почта" autocomplete="email" maxlength="254" required>
+        <label class="sr-only" for="password">Пароль</label>
+        <input id="password" name="password" type="password" placeholder="Пароль"
+               autocomplete="{{ 'new-password' if register else 'current-password' }}"
+               {% if register %}minlength="8"{% endif %} maxlength="128" required>
+        <button class="pill pill-primary">{{ 'Создать аккаунт' if register else 'Войти' }}</button>
+      </form>
+    </section>
+    <a class="profile-link auth-switch" href="{{ url_for('site.login' if register else 'site.register') }}">
+      {{ 'Уже есть аккаунт? Войти' if register else 'Создать .Beta ID' }}
+    </a>
+  </main>
+</div>
+{% endblock %}

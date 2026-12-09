@@ -1,0 +1,221 @@
+import functools
+import os
+import re
+import secrets
+from pathlib import Path
+
+from dotenv import load_dotenv
+from flask import (
+    Blueprint,
+    Flask,
+    abort,
+    current_app,
+    g,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
+from werkzeug.security import check_password_hash, generate_password_hash
+
+import storage
+
+site = Blueprint("site", __name__)
+FIO_PART = re.compile(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*")
+EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+START_CODE = re.compile(r"[A-Za-z0-9_-]{32}")
+
+
+def create_app(config=None):
+    load_dotenv(Path(__file__).with_name(".env"))
+    app = Flask(__name__)
+    app.config.from_mapping(
+        SECRET_KEY=os.getenv("APP_SECRET_KEY"),
+        DATABASE={
+            "host": os.getenv("DB_HOST", "127.0.0.1"),
+            "port": os.getenv("DB_PORT", "5432"),
+            "dbname": os.getenv("DB_NAME", "beta_web"),
+            "user": os.getenv("DB_USER", "beta_web"),
+            "password": os.getenv("DB_PASSWORD", ""),
+        },
+        TELEGRAM_BOT_USERNAME=os.getenv("TELEGRAM_BOT_USERNAME", "").strip().lstrip("@"),
+        BETA_START_LOOKUP_TOKEN=os.getenv("BETA_START_LOOKUP_TOKEN", "").strip(),
+        SESSION_COOKIE_NAME="beta_web_session",
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SAMESITE="Lax",
+        SESSION_COOKIE_SECURE=os.getenv("COOKIE_SECURE", "false").lower() == "true",
+        MAX_CONTENT_LENGTH=16 * 1024,
+    )
+    if config:
+        app.config.update(config)
+    for key in ("SECRET_KEY", "BETA_START_LOOKUP_TOKEN"):
+        if not app.config[key]:
+            raise RuntimeError(f"Set {'APP_SECRET_KEY' if key == 'SECRET_KEY' else key} in .env")
+    if not re.fullmatch(r"[A-Za-z0-9_]{5,32}", app.config["TELEGRAM_BOT_USERNAME"]):
+        raise RuntimeError("Set a valid TELEGRAM_BOT_USERNAME in .env")
+
+    app.register_blueprint(site)
+    return app
+
+
+def telegram_url(code=None):
+    username = current_app.config["TELEGRAM_BOT_USERNAME"]
+    return f"https://t.me/{username}" + (f"?start={code}" if code else "")
+
+
+def csrf_token():
+    if "csrf_token" not in session:
+        session["csrf_token"] = secrets.token_urlsafe(32)
+    return session["csrf_token"]
+
+
+@site.context_processor
+def shared_template_fields():
+    return {"account": g.account, "csrf_token": csrf_token, "bot_url": telegram_url()}
+
+
+@site.before_request
+def load_account_and_check_form():
+    g.account = None
+    if request.endpoint == "site.redeem_start":
+        return
+    if request.method == "POST":
+        expected = session.get("csrf_token")
+        submitted = request.form.get("csrf_token", "")
+        if not expected or not secrets.compare_digest(expected.encode(), submitted.encode()):
+            abort(400)
+    if "profile_id" in session:
+        g.account = storage.profile(session["profile_id"])
+        if g.account is None:
+            session.clear()
+
+
+@site.after_request
+def response_headers(response):
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; frame-ancestors 'none'; form-action 'self' https://t.me; base-uri 'none'"
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+def require_account(view):
+    @functools.wraps(view)
+    def wrapped(*args, **kwargs):
+        if g.account is None:
+            return redirect(url_for("site.login"), code=303)
+        return view(*args, **kwargs)
+
+    return wrapped
+
+
+def read_fio(value):
+    parts = value.split()
+    if 2 <= len(parts) <= 8 and len(" ".join(parts)) <= 180 and all(map(FIO_PART.fullmatch, parts)):
+        return " ".join(parts), parts[1]
+    return None
+
+
+def open_session(profile_id):
+    session.clear()
+    session["profile_id"] = profile_id
+    return redirect(url_for("site.profile"), code=303)
+
+
+@site.get("/")
+def home():
+    return render_template("home.html")
+
+
+@site.get("/profile")
+def profile():
+    return render_template("profile.html")
+
+
+@site.route("/register", methods=["GET", "POST"])
+def register():
+    error = None
+    if request.method == "POST":
+        fio = read_fio(request.form.get("fio", ""))
+        email = request.form.get("email", "").strip().lower()
+        password = request.form.get("password", "")
+        if not fio:
+            error = "Введите фамилию и имя. Отчество можно добавить, если оно есть."
+        elif len(email) > 254 or not EMAIL.fullmatch(email):
+            error = "Проверьте адрес электронной почты."
+        elif not 8 <= len(password) <= 128:
+            error = "Введите пароль длиной от 8 до 128 символов."
+        else:
+            account = storage.add_profile(*fio, email, generate_password_hash(password))
+            if account:
+                return open_session(account["id"])
+            error = "Этот адрес уже зарегистрирован. Войдите в свой профиль."
+    return render_template("auth.html", register=True, error=error), 400 if error else 200
+
+
+@site.route("/login", methods=["GET", "POST"])
+def login():
+    error = None
+    if request.method == "POST":
+        email = request.form.get("email", "").strip().lower()
+        password = request.form.get("password", "")
+        account = storage.credentials(email) if len(email) <= 254 and len(password) <= 128 else None
+        if account and check_password_hash(account["password_hash"], password):
+            return open_session(account["id"])
+        error = "Проверьте адрес электронной почты и пароль."
+    return render_template("auth.html", register=False, error=error), 400 if error else 200
+
+
+@site.post("/profile/settings")
+@require_account
+def settings():
+    fio = read_fio(request.form.get("fio", ""))
+    if not fio:
+        return render_template("profile.html", settings_error="Введите фамилию и имя."), 400
+    storage.update_fio(g.account["id"], *fio)
+    return redirect(url_for("site.profile", saved=1), code=303)
+
+
+@site.post("/logout")
+def logout():
+    session.clear()
+    return redirect(url_for("site.profile"), code=303)
+
+
+@site.post("/profile/telegram")
+@require_account
+def open_telegram():
+    return redirect(telegram_url(storage.issue_handoff(g.account["id"])), code=303)
+
+
+@site.post("/api/telegram/start")
+def redeem_start():
+    expected = f"Bearer {current_app.config['BETA_START_LOOKUP_TOKEN']}"
+    if not secrets.compare_digest(request.headers.get("Authorization", "").encode(), expected.encode()):
+        return {"error": "unauthorized"}, 401
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return {"error": "invalid_request"}, 400
+    code = payload.get("code")
+    telegram_id = payload.get("telegram_id")
+    if not (isinstance(code, str) and START_CODE.fullmatch(code)):
+        return {"error": "invalid_request"}, 400
+    if type(telegram_id) is not int or not 0 < telegram_id < 2**63:
+        return {"error": "invalid_request"}, 400
+
+    first_name = storage.redeem_handoff(code, telegram_id)
+    if first_name is None:
+        return {"error": "code_unavailable"}, 404
+    return {"first_name": first_name}
+
+
+if __name__ == "__main__":
+    from waitress import serve
+
+    app = create_app()
+    with app.app_context():
+        storage.initialize()
+    serve(app, host=os.getenv("HOST", "127.0.0.1"), port=int(os.getenv("PORT", "8000")))

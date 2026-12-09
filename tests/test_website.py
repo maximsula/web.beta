@@ -1,0 +1,120 @@
+import re
+import secrets
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import parse_qs, urlsplit
+
+from app import create_app
+import storage
+
+
+class WebsiteTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = create_app({"TESTING": True, "SESSION_COOKIE_SECURE": False})
+        with cls.app.app_context():
+            storage.initialize()
+
+    def setUp(self):
+        self.client = self.app.test_client()
+        self.email = f"{secrets.token_hex(8)}@example.test"
+        self.password = "a local test password"
+        self.telegram_id = secrets.randbelow(10**12) + 10**12
+        self.bot_headers = {"Authorization": f"Bearer {self.app.config['BETA_START_LOOKUP_TOKEN']}"}
+
+    def get_csrf(self, path):
+        response = self.client.get(path)
+        self.assertEqual(response.status_code, 200)
+        return re.search(rb'name="csrf_token" value="([^"]+)"', response.data)[1].decode()
+
+    def register(self):
+        response = self.client.post(
+            "/register",
+            data={
+                "csrf_token": self.get_csrf("/register"),
+                "fio": "Иванова Анна Сергеевна",
+                "email": self.email,
+                "password": self.password,
+            },
+        )
+        self.assertEqual(response.status_code, 303)
+        self.assertEqual(response.location, "/profile")
+
+    def issue_code(self):
+        response = self.client.post(
+            "/profile/telegram", data={"csrf_token": self.get_csrf("/profile")}
+        )
+        self.assertEqual(response.status_code, 303)
+        target = urlsplit(response.location)
+        self.assertEqual(target.hostname, "t.me")
+        query = parse_qs(target.query)
+        self.assertEqual(set(query), {"start"})
+        return query["start"][0]
+
+    def redeem(self, code, telegram_id, client=None):
+        return (client or self.client).post(
+            "/api/telegram/start",
+            json={"code": code, "telegram_id": telegram_id},
+            headers=self.bot_headers,
+        )
+
+    def test_homepage_serves_design_assets(self):
+        response = self.client.get("/")
+        self.assertEqual(response.status_code, 200)
+        page = response.get_data(as_text=True)
+        self.assertIn("От идеи до", page)
+        self.assertIn(".Beta .Counsel", page)
+        for path in ("site.css", "motion.js", "media/escalator.mp4", "media/beta-id-first.png", "media/beta-id-second.png"):
+            with self.subTest(path=path):
+                with self.client.get(f"/static/{path}") as asset:
+                    self.assertEqual(asset.status_code, 200)
+
+    def test_register_login_and_profile_update(self):
+        self.register()
+        with self.app.app_context():
+            saved = storage.credentials(self.email)
+        self.assertNotEqual(saved["password_hash"], self.password)
+        self.assertEqual(
+            self.client.post("/logout", data={"csrf_token": self.get_csrf("/profile")}).status_code,
+            303,
+        )
+        self.assertEqual(self.client.post("/login", data={"email": self.email}).status_code, 400)
+        self.assertEqual(
+            self.client.post(
+                "/login",
+                data={"csrf_token": self.get_csrf("/login"), "email": self.email, "password": self.password},
+            ).location,
+            "/profile",
+        )
+        response = self.client.post(
+            "/profile/settings",
+            data={"csrf_token": self.get_csrf("/profile"), "fio": "Иванова Александра"},
+        )
+        self.assertEqual(response.status_code, 303)
+        self.assertEqual(self.redeem(self.issue_code(), self.telegram_id).json, {"first_name": "Александра"})
+
+    def test_handoff_requires_secret_and_cannot_be_reused_or_moved_to_another_account(self):
+        self.register()
+        code = self.issue_code()
+        self.assertEqual(
+            self.client.post("/api/telegram/start", json={"code": code, "telegram_id": self.telegram_id}).status_code,
+            401,
+        )
+        self.assertEqual(self.redeem(code, self.telegram_id).json, {"first_name": "Анна"})
+        self.assertEqual(self.redeem(code, self.telegram_id).status_code, 404)
+
+        code = self.issue_code()
+        self.assertEqual(self.redeem(code, self.telegram_id + 1).status_code, 404)
+        self.assertEqual(self.redeem(code, self.telegram_id).json, {"first_name": "Анна"})
+
+    def test_concurrent_handoff_has_one_successful_response(self):
+        self.register()
+        code = self.issue_code()
+
+        def claim():
+            with self.app.test_client() as client:
+                return self.redeem(code, self.telegram_id, client).status_code
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda _: claim(), range(2)))
+        self.assertEqual(sorted(results), [200, 404])

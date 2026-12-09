@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}.Beta ID — профиль{% endblock %}
+{% block body %}
+<div class="profile-page">
+  <nav class="profile-navigation" aria-label="Навигация профиля">
+    <a class="wordmark" href="{{ url_for('site.home') }}" aria-label=".Beta, главная">.Beta</a>
+    <a class="profile-link" href="{{ url_for('site.home') }}">На главную</a>
+  </nav>
+  <main class="profile-main" id="main">
+    <p class="profile-mark">.Beta ID</p>
+    <h1>{{ 'Профиль' if account else 'Profile' }}</h1>
+    <p class="profile-lead">.Beta ID — {{ 'твоя виртуальная визитка' if account else 'твой виртуальный профиль' }}</p>
+
+    {% if account %}
+      <div class="profile-actions">
+        <form method="post" action="{{ url_for('site.open_telegram') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="pill pill-primary">Получить консультацию <span aria-hidden="true">↗</span></button>
+        </form>
+        <form method="post" action="{{ url_for('site.open_telegram') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="pill pill-outline">Заказать .Beta ID</button>
+        </form>
+      </div>
+      <details class="settings" {% if settings_error or request.args.get('saved') %}open{% endif %}>
+        <summary>Настройки профиля</summary>
+        <div class="settings-body">
+          {% if settings_error %}<p class="form-error" role="alert">{{ settings_error }}</p>{% endif %}
+          {% if request.args.get('saved') %}<p class="form-status" role="status">Изменения сохранены.</p>{% endif %}
+          <form method="post" action="{{ url_for('site.settings') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <label for="profile-fio">Фамилия, имя, отчество</label>
+            <input id="profile-fio" name="fio" value="{{ request.form.get('fio', account.fio) }}"
+                   autocomplete="name" maxlength="180" required>
+            <p class="settings-email">{{ account.email }}</p>
+            <p class="caption">{{ 'Telegram подключён' if account.telegram_id else 'Telegram можно подключить при переходе из профиля' }}</p>
+            <button class="pill pill-primary">Сохранить</button>
+          </form>
+          <form class="logout-form" method="post" action="{{ url_for('site.logout') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="text-button">Выйти</button>
+          </form>
+        </div>
+      </details>
+    {% else %}
+      <div class="profile-actions">
+        <a class="pill pill-primary" href="{{ bot_url }}">Получить консультацию <span aria-hidden="true">↗</span></a>
+      </div>
+      <div class="profile-signup">
+        <a class="pill pill-outline" href="{{ url_for('site.register') }}">Создать .Beta ID</a>
+        <p class="caption">Создай виртуальную визитку .Beta ID</p>
+        <a class="profile-link" href="{{ url_for('site.login') }}">Войти в аккаунт</a>
+      </div>
+    {% endif %}
+  </main>
+</div>
+{% endblock %}
