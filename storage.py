@@ -19,11 +19,28 @@ def connect():
 
 def initialize():
     with connect() as db:
-        db.execute(SCHEMA.read_text(encoding="utf-8"))
+        if shared():
+            db.execute("SELECT 1 FROM beta_web.telegram_handoffs LIMIT 0")
+        else:
+            db.execute(SCHEMA.read_text(encoding="utf-8"))
+
+
+def shared():
+    return current_app.config["BETA_ID_SHARED"]
 
 
 def add_profile(fio, first_name, email, password_hash):
     with connect() as db:
+        if shared():
+            account = db.execute(
+                """INSERT INTO public.users (email, login, password_hash, created_at)
+                   VALUES (%s, %s, %s, now())
+                   ON CONFLICT (email) DO NOTHING RETURNING id""",
+                (email, "beta-" + secrets.token_hex(12), password_hash),
+            ).fetchone()
+            if account:
+                save_shared_name(db, account["id"], fio)
+            return account
         return db.execute(
             """INSERT INTO profiles (fio, first_name, email, password_hash)
                VALUES (%s, %s, %s, %s)
@@ -34,6 +51,10 @@ def add_profile(fio, first_name, email, password_hash):
 
 def credentials(email):
     with connect() as db:
+        if shared():
+            return db.execute(
+                "SELECT id, password_hash FROM public.users WHERE email = %s", (email,)
+            ).fetchone()
         return db.execute(
             "SELECT id, password_hash FROM profiles WHERE email = %s", (email,)
         ).fetchone()
@@ -41,6 +62,15 @@ def credentials(email):
 
 def profile(profile_id):
     with connect() as db:
+        if shared():
+            return db.execute(
+                """SELECT u.id, u.email, u.telegram_id, p.first_name,
+                          concat_ws(' ', nullif(p.last_name, ''), nullif(p.first_name, ''),
+                                    nullif(p.middle_name, '')) AS fio
+                   FROM public.users u LEFT JOIN public.profiles p ON p.user_id = u.id
+                   WHERE u.id = %s""",
+                (profile_id,),
+            ).fetchone()
         return db.execute(
             "SELECT id, fio, first_name, email, telegram_id FROM profiles WHERE id = %s",
             (profile_id,),
@@ -49,22 +79,41 @@ def profile(profile_id):
 
 def update_fio(profile_id, fio, first_name):
     with connect() as db:
-        db.execute(
-            "UPDATE profiles SET fio = %s, first_name = %s WHERE id = %s",
-            (fio, first_name, profile_id),
-        )
+        if shared():
+            save_shared_name(db, profile_id, fio)
+        else:
+            db.execute(
+                "UPDATE profiles SET fio = %s, first_name = %s WHERE id = %s",
+                (fio, first_name, profile_id),
+            )
+
+
+def save_shared_name(db, user_id, fio):
+    last_name, first_name, *middle_name = fio.split()
+    db.execute(
+        """INSERT INTO public.profiles (user_id, last_name, first_name, middle_name)
+           VALUES (%s, %s, %s, %s)
+           ON CONFLICT (user_id) DO UPDATE SET last_name = EXCLUDED.last_name,
+             first_name = EXCLUDED.first_name, middle_name = EXCLUDED.middle_name""",
+        (user_id, last_name, first_name, " ".join(middle_name) or None),
+    )
 
 
 def code_hash(code):
     return hashlib.sha256(code.encode("ascii")).digest()
 
 
+def handoff_table():
+    return "beta_web.telegram_handoffs" if shared() else "telegram_handoffs"
+
+
 def issue_handoff(profile_id):
     code = secrets.token_urlsafe(24)
+    table = handoff_table()
     with connect() as db:
-        db.execute("DELETE FROM telegram_handoffs WHERE expires_at <= now()")
+        db.execute(f"DELETE FROM {table} WHERE expires_at <= now()")
         db.execute(
-            "INSERT INTO telegram_handoffs (code_hash, profile_id) VALUES (%s, %s)",
+            f"INSERT INTO {table} (code_hash, profile_id) VALUES (%s, %s)",
             (code_hash(code), profile_id),
         )
     return code
@@ -72,29 +121,32 @@ def issue_handoff(profile_id):
 
 def redeem_handoff(code, telegram_id):
     digest = code_hash(code)
+    table = handoff_table()
+    if shared():
+        account_query = """SELECT p.first_name, u.telegram_id
+                           FROM public.users u JOIN public.profiles p ON p.user_id = u.id
+                           WHERE u.id = %s FOR UPDATE OF u"""
+        link_query = "UPDATE public.users SET telegram_id = %s WHERE id = %s"
+    else:
+        account_query = "SELECT first_name, telegram_id FROM profiles WHERE id = %s FOR UPDATE"
+        link_query = "UPDATE profiles SET telegram_id = %s WHERE id = %s"
     try:
         with connect() as db:
             handoff = db.execute(
-                """SELECT profile_id FROM telegram_handoffs
-                   WHERE code_hash = %s AND expires_at > now() FOR UPDATE""",
+                f"""SELECT profile_id FROM {table}
+                    WHERE code_hash = %s AND expires_at > now() FOR UPDATE""",
                 (digest,),
             ).fetchone()
             if handoff is None:
                 return None
 
-            account = db.execute(
-                "SELECT first_name, telegram_id FROM profiles WHERE id = %s FOR UPDATE",
-                (handoff["profile_id"],),
-            ).fetchone()
-            if account is None or account["telegram_id"] not in (None, telegram_id):
+            account = db.execute(account_query, (handoff["profile_id"],)).fetchone()
+            if not account or not account["first_name"] or account["telegram_id"] not in (None, telegram_id):
                 return None
 
             if account["telegram_id"] is None:
-                db.execute(
-                    "UPDATE profiles SET telegram_id = %s WHERE id = %s",
-                    (telegram_id, handoff["profile_id"]),
-                )
-            db.execute("DELETE FROM telegram_handoffs WHERE code_hash = %s", (digest,))
+                db.execute(link_query, (telegram_id, handoff["profile_id"]))
+            db.execute(f"DELETE FROM {table} WHERE code_hash = %s", (digest,))
             return account["first_name"]
     except psycopg.errors.UniqueViolation:
         return None

@@ -17,6 +17,9 @@ from flask import (
     session,
     url_for,
 )
+from pwdlib import PasswordHash
+from pwdlib.exceptions import UnknownHashError
+from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
 
 import storage
@@ -25,6 +28,7 @@ site = Blueprint("site", __name__)
 FIO_PART = re.compile(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*")
 EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 START_CODE = re.compile(r"[A-Za-z0-9_-]{32}")
+PASSWORD_HASHER = PasswordHash.recommended()
 
 
 def create_app(config=None):
@@ -45,6 +49,9 @@ def create_app(config=None):
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_SECURE=os.getenv("COOKIE_SECURE", "false").lower() == "true",
+        SESSION_COOKIE_PATH=os.getenv("SITE_PREFIX", "") or "/",
+        TRUST_PROXY_PREFIX=os.getenv("SITE_PREFIX", "") != "",
+        BETA_ID_SHARED=os.getenv("BETA_ID_SHARED", "false").lower() == "true",
         MAX_CONTENT_LENGTH=16 * 1024,
     )
     if config:
@@ -55,6 +62,8 @@ def create_app(config=None):
     if not re.fullmatch(r"[A-Za-z0-9_]{5,32}", app.config["TELEGRAM_BOT_USERNAME"]):
         raise RuntimeError("Set a valid TELEGRAM_BOT_USERNAME in .env")
 
+    if app.config["TRUST_PROXY_PREFIX"]:
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=0, x_proto=1, x_prefix=1)
     app.register_blueprint(site)
     return app
 
@@ -114,9 +123,21 @@ def require_account(view):
 
 def read_fio(value):
     parts = value.split()
-    if 2 <= len(parts) <= 8 and len(" ".join(parts)) <= 180 and all(map(FIO_PART.fullmatch, parts)):
+    if (2 <= len(parts) <= 8 and len(" ".join(parts)) <= 180
+            and all(len(part) <= 100 and FIO_PART.fullmatch(part) for part in parts)):
         return " ".join(parts), parts[1]
     return None
+
+
+def password_matches(password_hash, password):
+    if not password_hash:
+        return False
+    if current_app.config["BETA_ID_SHARED"]:
+        try:
+            return PASSWORD_HASHER.verify(password, password_hash)
+        except UnknownHashError:
+            return False
+    return check_password_hash(password_hash, password)
 
 
 def open_session(profile_id):
@@ -149,7 +170,11 @@ def register():
         elif not 8 <= len(password) <= 128:
             error = "Введите пароль длиной от 8 до 128 символов."
         else:
-            account = storage.add_profile(*fio, email, generate_password_hash(password))
+            password_hash = (
+                PASSWORD_HASHER.hash(password) if current_app.config["BETA_ID_SHARED"]
+                else generate_password_hash(password)
+            )
+            account = storage.add_profile(*fio, email, password_hash)
             if account:
                 return open_session(account["id"])
             error = "Этот адрес уже зарегистрирован. Войдите в свой профиль."
@@ -162,8 +187,8 @@ def login():
     if request.method == "POST":
         email = request.form.get("email", "").strip().lower()
         password = request.form.get("password", "")
-        account = storage.credentials(email) if len(email) <= 254 and len(password) <= 128 else None
-        if account and check_password_hash(account["password_hash"], password):
+        account = storage.credentials(email) if len(email) <= 254 and password else None
+        if account and password_matches(account["password_hash"], password):
             return open_session(account["id"])
         error = "Проверьте адрес электронной почты и пароль."
     return render_template("auth.html", register=False, error=error), 400 if error else 200
@@ -188,6 +213,8 @@ def logout():
 @site.post("/profile/telegram")
 @require_account
 def open_telegram():
+    if not g.account["first_name"]:
+        return render_template("profile.html", settings_error="Введите фамилию и имя перед переходом в Telegram."), 400
     return redirect(telegram_url(storage.issue_handoff(g.account["id"])), code=303)
 
 
