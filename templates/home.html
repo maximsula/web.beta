@@ -7,7 +7,9 @@
   <canvas class="hero-art" id="hero-canvas" width="1726" height="1117" aria-hidden="true"></canvas>
   <nav class="wrap-wide hero-navigation" aria-label="Основная навигация">
     <a class="wordmark" href="{{ url_for('site.home') }}" aria-label=".Beta, главная">.Beta</a>
-    <a class="profile-link" href="{{ url_for('site.profile') }}">{{ 'Мой профиль' if account else 'Войти в профиль' }}</a>
+    <a class="profile-link" href="{{ beta_id_register_url if beta_id_register_url and not account else url_for('site.profile') }}">
+      {{ 'Мой профиль' if account else 'Войти в профиль' }}
+    </a>
   </nav>
   <div class="wrap-wide hero-copy" id="main" tabindex="-1">
     <h1>От идеи до<br>работающего<br>бизнеса</h1>
@@ -66,8 +68,8 @@
           <li>Быстрый доступ к контактам и социальным сетям.</li>
           <li>Удобный обмен персональными и деловыми данными.</li>
         </ul>
-        <a class="pill pill-outline" href="{{ beta_id_register_url or url_for('site.profile') }}">
-          {{ 'Создать .Beta ID' if beta_id_register_url else 'Узнать больше' }}
+        <a class="pill pill-outline" href="{{ url_for('site.profile') }}">
+          Узнать больше
           <img class="pill-icon" src="{{ url_for('static', filename='media/arrow-dark.png') }}" alt="" width="40" height="40">
         </a>
       </div>

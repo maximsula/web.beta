@@ -21,7 +21,9 @@ class DomainLoginTests(unittest.TestCase):
             "BETA_ID_REGISTER_URL": registration_url,
         })
         with app.test_client() as client:
-            for path in ("/", "/profile", "/login"):
+            home = client.get("/").get_data(as_text=True)
+            self.assertRegex(home, rf'href="{re.escape(registration_url)}">\s*Войти в профиль')
+            for path in ("/profile", "/login"):
                 with self.subTest(path=path):
                     page = client.get(path).get_data(as_text=True)
                     self.assertRegex(page, rf'href="{re.escape(registration_url)}">\s*Создать \.Beta ID')
