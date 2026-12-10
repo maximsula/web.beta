@@ -2,10 +2,42 @@ import re
 import secrets
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
-from app import create_app
+from app import PASSWORD_HASHER, create_app
 import storage
+
+
+class DomainLoginTests(unittest.TestCase):
+    def test_beta_id_login_on_domain_and_prefixed_ip(self):
+        with patch.dict("os.environ", {"SITE_PREFIX": "/beta"}):
+            app = create_app({
+                "TESTING": True,
+                "SECRET_KEY": "domain-login-test",
+                "BETA_START_LOOKUP_TOKEN": "domain-login-test",
+                "TELEGRAM_BOT_USERNAME": "beta_test_bot",
+                "BETA_ID_SHARED": True,
+                "SESSION_COOKIE_SECURE": True,
+            })
+
+        password = "A shared test password"
+        email = "tester@example.test"
+        account = {"id": 7, "password_hash": PASSWORD_HASHER.hash(password)}
+        for origin, prefix in [("https://businessbeta.ru", ""), ("https://2.27.106.3", "/beta")]:
+            with self.subTest(origin=origin), app.test_client() as client:
+                proxy = {"base_url": origin + prefix, "headers": {"X-Forwarded-Prefix": prefix}}
+                form = client.get("/login", **proxy)
+                self.assertIn(f"; Path={prefix or '/'};", form.headers["Set-Cookie"])
+                csrf = re.search(rb'name="csrf_token" value="([^"]+)"', form.data)[1].decode()
+                with patch.object(storage, "credentials", return_value=account) as lookup:
+                    result = client.post(
+                        "/login", data={"csrf_token": csrf, "email": email, "password": password}, **proxy
+                    )
+                lookup.assert_called_once_with(email)
+                self.assertEqual(result.status_code, 303)
+                self.assertEqual(result.location, prefix + "/profile")
+                self.assertIn(f"; Path={prefix or '/'};", result.headers["Set-Cookie"])
 
 
 class WebsiteTests(unittest.TestCase):

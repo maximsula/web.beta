@@ -17,6 +17,7 @@ from flask import (
     session,
     url_for,
 )
+from flask.sessions import SecureCookieSessionInterface
 from pwdlib import PasswordHash
 from pwdlib.exceptions import UnknownHashError
 from werkzeug.middleware.proxy_fix import ProxyFix
@@ -31,9 +32,15 @@ START_CODE = re.compile(r"[A-Za-z0-9_-]{32}")
 PASSWORD_HASHER = PasswordHash.recommended()
 
 
+class SiteSessionInterface(SecureCookieSessionInterface):
+    def get_cookie_path(self, app):
+        return app.config["SESSION_COOKIE_PATH"] or request.script_root or super().get_cookie_path(app)
+
+
 def create_app(config=None):
     load_dotenv(Path(__file__).with_name(".env"))
     app = Flask(__name__)
+    app.session_interface = SiteSessionInterface()
     app.config.from_mapping(
         SECRET_KEY=os.getenv("APP_SECRET_KEY"),
         DATABASE={
@@ -45,11 +52,11 @@ def create_app(config=None):
         },
         TELEGRAM_BOT_USERNAME=os.getenv("TELEGRAM_BOT_USERNAME", "").strip().lstrip("@"),
         BETA_START_LOOKUP_TOKEN=os.getenv("BETA_START_LOOKUP_TOKEN", "").strip(),
+        BETA_ID_PROFILE_URL=os.getenv("BETA_ID_PROFILE_URL", "").strip(),
         SESSION_COOKIE_NAME="beta_web_session",
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_SECURE=os.getenv("COOKIE_SECURE", "false").lower() == "true",
-        SESSION_COOKIE_PATH=os.getenv("SITE_PREFIX", "") or "/",
         TRUST_PROXY_PREFIX=os.getenv("SITE_PREFIX", "") != "",
         BETA_ID_SHARED=os.getenv("BETA_ID_SHARED", "false").lower() == "true",
         MAX_CONTENT_LENGTH=16 * 1024,
@@ -81,7 +88,12 @@ def csrf_token():
 
 @site.context_processor
 def shared_template_fields():
-    return {"account": g.account, "csrf_token": csrf_token, "bot_url": telegram_url()}
+    return {
+        "account": g.account,
+        "csrf_token": csrf_token,
+        "bot_url": telegram_url(),
+        "beta_id_profile_url": current_app.config["BETA_ID_PROFILE_URL"],
+    }
 
 
 @site.before_request
@@ -93,6 +105,12 @@ def load_account_and_check_form():
         expected = session.get("csrf_token")
         submitted = request.form.get("csrf_token", "")
         if not expected or not secrets.compare_digest(expected.encode(), submitted.encode()):
+            if request.endpoint in {"site.login", "site.register"}:
+                return render_template(
+                    "auth.html",
+                    register=request.endpoint == "site.register",
+                    error="Форма устарела. Введите пароль ещё раз.",
+                ), 400
             abort(400)
     if "profile_id" in session:
         g.account = storage.profile(session["profile_id"])

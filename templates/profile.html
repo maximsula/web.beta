@@ -15,12 +15,21 @@
       <div class="profile-actions">
         <form method="post" action="{{ url_for('site.open_telegram') }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <button class="pill pill-primary">Получить консультацию <span aria-hidden="true">↗</span></button>
+          <button type="submit" class="pill pill-primary">
+            Получить консультацию
+            <img class="pill-icon" src="{{ url_for('static', filename='media/arrow-light.png') }}" alt="" width="43" height="43">
+          </button>
         </form>
         <form method="post" action="{{ url_for('site.open_telegram') }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <button class="pill pill-outline">Заказать .Beta ID</button>
         </form>
+        {% if beta_id_profile_url %}
+          <a class="pill pill-outline" href="{{ beta_id_profile_url }}">
+            Открыть профиль Beta ID
+            <img class="pill-icon" src="{{ url_for('static', filename='media/arrow-dark.png') }}" alt="" width="40" height="40">
+          </a>
+        {% endif %}
       </div>
       <details class="settings" {% if settings_error or request.args.get('saved') %}open{% endif %}>
         <summary>Настройки профиля</summary>
@@ -44,7 +53,10 @@
       </details>
     {% else %}
       <div class="profile-actions">
-        <a class="pill pill-primary" href="{{ bot_url }}">Получить консультацию <span aria-hidden="true">↗</span></a>
+        <a class="pill pill-primary" href="{{ bot_url }}">
+          Получить консультацию
+          <img class="pill-icon" src="{{ url_for('static', filename='media/arrow-light.png') }}" alt="" width="43" height="43">
+        </a>
       </div>
       <div class="profile-signup">
         <a class="pill pill-outline" href="{{ url_for('site.register') }}">Создать .Beta ID</a>

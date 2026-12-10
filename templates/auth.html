@@ -11,7 +11,10 @@
     <h1>Profile</h1>
     <p class="profile-lead">.Beta ID — твой виртуальный профиль</p>
     <section class="auth-form" aria-labelledby="auth-title">
-      <a class="auth-back profile-link" href="{{ url_for('site.profile') }}">← Назад</a>
+      <a class="auth-back profile-link" href="{{ url_for('site.profile') }}">
+        <img class="pill-icon" src="{{ url_for('static', filename='media/arrow-dark.png') }}" alt="" width="40" height="40">
+        Назад
+      </a>
       <h2 id="auth-title">{{ 'Создать аккаунт' if register else 'Войти в аккаунт' }}</h2>
       {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
       <form method="post" action="{{ url_for('site.register' if register else 'site.login') }}">

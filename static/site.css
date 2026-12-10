@@ -109,7 +109,6 @@ img, video { display: block; max-width: 100%; }
 .pill-primary:hover { background: #343434; }
 .pill-outline { border-color: var(--border); background: transparent; color: var(--ink); }
 .pill-outline:hover { background: #c8c8c8; }
-.pill span { font-size: 1.12em; }
 .pill-icon { width: .875em; height: auto; flex: none; }
 
 h2 {
@@ -274,7 +273,8 @@ h2 {
   padding: clamp(1.2rem, 4vw, 2.6rem);
   box-shadow: 0 .55rem 2.55rem #5552;
 }
-.auth-back { display: inline-block; margin-bottom: 1.2rem; font-size: .88rem; }
+.auth-back { display: inline-flex; align-items: center; gap: .45em; margin-bottom: 1.2rem; font-size: .88rem; }
+.auth-back .pill-icon { transform: rotate(-135deg); }
 .auth-form h2 { margin-bottom: .95rem; font-size: 1.35rem; }
 .auth-form form { display: grid; gap: .68rem; }
 .auth-form input, .settings input:not([type=hidden]) {
