@@ -38,7 +38,7 @@
         <button type="submit" class="pill pill-primary">{{ 'Создать аккаунт' if register else 'Войти' }}</button>
       </form>
     </section>
-    <a class="profile-link auth-switch" href="{{ url_for('site.login' if register else 'site.register') }}">
+    <a class="profile-link auth-switch" href="{{ url_for('site.login') if register else (beta_id_register_url or url_for('site.register')) }}">
       {{ 'Уже есть аккаунт? Войти' if register else 'Создать .Beta ID' }}
     </a>
   </main>

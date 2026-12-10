@@ -66,8 +66,8 @@
           <li>Быстрый доступ к контактам и социальным сетям.</li>
           <li>Удобный обмен персональными и деловыми данными.</li>
         </ul>
-        <a class="pill pill-outline" href="{{ url_for('site.profile') }}">
-          Узнать больше
+        <a class="pill pill-outline" href="{{ beta_id_register_url or url_for('site.profile') }}">
+          {{ 'Создать .Beta ID' if beta_id_register_url else 'Узнать больше' }}
           <img class="pill-icon" src="{{ url_for('static', filename='media/arrow-dark.png') }}" alt="" width="40" height="40">
         </a>
       </div>

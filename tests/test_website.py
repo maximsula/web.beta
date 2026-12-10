@@ -11,6 +11,22 @@ import storage
 
 
 class DomainLoginTests(unittest.TestCase):
+    def test_create_beta_id_links_open_the_registration_site(self):
+        registration_url = "https://id.businessbeta.ru/register"
+        app = create_app({
+            "TESTING": True,
+            "SECRET_KEY": "registration-link-test",
+            "BETA_START_LOOKUP_TOKEN": "registration-link-test",
+            "TELEGRAM_BOT_USERNAME": "beta_test_bot",
+            "BETA_ID_REGISTER_URL": registration_url,
+        })
+        with app.test_client() as client:
+            for path in ("/", "/profile", "/login"):
+                with self.subTest(path=path):
+                    page = client.get(path).get_data(as_text=True)
+                    self.assertRegex(page, rf'href="{re.escape(registration_url)}">\s*Создать \.Beta ID')
+            self.assertEqual(client.get("/register").location, registration_url)
+
     def test_beta_id_login_on_domain_and_prefixed_ip(self):
         with patch.dict("os.environ", {"SITE_PREFIX": "/beta"}):
             app = create_app({

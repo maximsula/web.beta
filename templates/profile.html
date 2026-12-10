@@ -59,7 +59,7 @@
         </a>
       </div>
       <div class="profile-signup">
-        <a class="pill pill-outline" href="{{ url_for('site.register') }}">Создать .Beta ID</a>
+        <a class="pill pill-outline" href="{{ beta_id_register_url or url_for('site.register') }}">Создать .Beta ID</a>
         <p class="caption">Создай виртуальную визитку .Beta ID</p>
         <a class="profile-link" href="{{ url_for('site.login') }}">Войти в аккаунт</a>
       </div>

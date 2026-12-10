@@ -56,6 +56,7 @@ def create_app(config=None):
         TELEGRAM_BOT_USERNAME=os.getenv("TELEGRAM_BOT_USERNAME", "").strip().lstrip("@"),
         BETA_START_LOOKUP_TOKEN=os.getenv("BETA_START_LOOKUP_TOKEN", "").strip(),
         BETA_ID_PROFILE_URL=os.getenv("BETA_ID_PROFILE_URL", "").strip(),
+        BETA_ID_REGISTER_URL=os.getenv("BETA_ID_REGISTER_URL", "").strip(),
         PASSWORD_RESET_FROM=os.getenv("PASSWORD_RESET_FROM", "").strip(),
         PASSWORD_RESET_ORIGIN=os.getenv("PASSWORD_RESET_ORIGIN", "").strip().rstrip("/"),
         PASSWORD_RESET_SMTP_PORT=int(os.getenv("PASSWORD_RESET_SMTP_PORT", "25")),
@@ -100,6 +101,7 @@ def shared_template_fields():
         "csrf_token": csrf_token,
         "bot_url": telegram_url(),
         "beta_id_profile_url": current_app.config["BETA_ID_PROFILE_URL"],
+        "beta_id_register_url": current_app.config["BETA_ID_REGISTER_URL"],
     }
 
 
@@ -192,6 +194,9 @@ def profile():
 
 @site.route("/register", methods=["GET", "POST"])
 def register():
+    registration_url = current_app.config["BETA_ID_REGISTER_URL"]
+    if request.method == "GET" and registration_url:
+        return redirect(registration_url)
     error = None
     if request.method == "POST":
         fio = read_fio(request.form.get("fio", ""))
