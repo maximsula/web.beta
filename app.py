@@ -3,6 +3,7 @@ import os
 import re
 import secrets
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 from flask import (
@@ -55,6 +56,7 @@ def create_app(config=None):
         },
         TELEGRAM_BOT_USERNAME=os.getenv("TELEGRAM_BOT_USERNAME", "").strip().lstrip("@"),
         BETA_START_LOOKUP_TOKEN=os.getenv("BETA_START_LOOKUP_TOKEN", "").strip(),
+        BETA_ID_HOME_URL=os.getenv("BETA_ID_HOME_URL", "").strip(),
         BETA_ID_PROFILE_URL=os.getenv("BETA_ID_PROFILE_URL", "").strip(),
         BETA_ID_REGISTER_URL=os.getenv("BETA_ID_REGISTER_URL", "").strip(),
         PASSWORD_RESET_FROM=os.getenv("PASSWORD_RESET_FROM", "").strip(),
@@ -70,6 +72,12 @@ def create_app(config=None):
     )
     if config:
         app.config.update(config)
+    if app.config["BETA_ID_HOME_URL"]:
+        id_home = urlsplit(app.config["BETA_ID_HOME_URL"])
+        if (id_home.scheme != "https" or not id_home.hostname or id_home.username is not None
+                or id_home.path not in ("", "/") or id_home.query or id_home.fragment):
+            raise RuntimeError("Set BETA_ID_HOME_URL to the HTTPS root of Beta ID")
+        app.config["BETA_ID_HOME_URL"] = f"{id_home.scheme}://{id_home.netloc}/"
     app.config["PASSWORD_RESET_ENABLED"] = password_reset.configured(app.config)
     for key in ("SECRET_KEY", "BETA_START_LOOKUP_TOKEN"):
         if not app.config[key]:
@@ -100,6 +108,10 @@ def shared_template_fields():
         "account": g.account,
         "csrf_token": csrf_token,
         "bot_url": telegram_url(),
+        "beta_id_home_url": current_app.config["BETA_ID_HOME_URL"],
+        "beta_id_handoff_enabled": bool(
+            current_app.config["BETA_ID_HOME_URL"] and current_app.config["BETA_ID_SHARED"]
+        ),
         "beta_id_profile_url": current_app.config["BETA_ID_PROFILE_URL"],
         "beta_id_register_url": current_app.config["BETA_ID_REGISTER_URL"],
     }
@@ -133,8 +145,12 @@ def response_headers(response):
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
+    form_sources = "'self' https://t.me"
+    if request.endpoint == "site.open_beta_id" and response.status_code == 200:
+        form_sources += " " + current_app.config["BETA_ID_HOME_URL"].rstrip("/")
+        response.headers["Referrer-Policy"] = "origin"
     response.headers["Content-Security-Policy"] = (
-        "default-src 'self'; frame-ancestors 'none'; form-action 'self' https://t.me; base-uri 'none'"
+        f"default-src 'self'; frame-ancestors 'none'; form-action {form_sources}; base-uri 'none'"
     )
     response.headers["Cache-Control"] = "no-store"
     return response
@@ -185,6 +201,16 @@ def open_session(profile_id, password_version=0):
 @site.get("/")
 def home():
     return render_template("home.html")
+
+
+@site.post("/profile/beta-id")
+def open_beta_id():
+    home_url = current_app.config["BETA_ID_HOME_URL"]
+    if not home_url or not current_app.config["BETA_ID_SHARED"] or g.account is None:
+        return redirect(home_url or url_for("site.profile"), code=303)
+
+    code = storage.issue_beta_id_handoff(g.account["id"], g.account["password_version"])
+    return render_template("beta_id_handoff.html", action=home_url + "api/auth/main-site", code=code)
 
 
 @site.get("/profile")

@@ -13,21 +13,50 @@ import storage
 class DomainLoginTests(unittest.TestCase):
     def test_create_beta_id_links_open_the_registration_site(self):
         registration_url = "https://id.businessbeta.ru/register"
+        home_url = "https://id.businessbeta.ru/"
         app = create_app({
             "TESTING": True,
             "SECRET_KEY": "registration-link-test",
             "BETA_START_LOOKUP_TOKEN": "registration-link-test",
             "TELEGRAM_BOT_USERNAME": "beta_test_bot",
+            "BETA_ID_HOME_URL": home_url,
             "BETA_ID_REGISTER_URL": registration_url,
         })
         with app.test_client() as client:
             home = client.get("/").get_data(as_text=True)
-            self.assertRegex(home, rf'href="{re.escape(registration_url)}">\s*Войти в профиль')
+            self.assertRegex(home, rf'href="{re.escape(home_url)}">\s*Войти в профиль')
             for path in ("/profile", "/login"):
                 with self.subTest(path=path):
                     page = client.get(path).get_data(as_text=True)
                     self.assertRegex(page, rf'href="{re.escape(registration_url)}">\s*Создать \.Beta ID')
             self.assertEqual(client.get("/register").location, registration_url)
+
+    def test_signed_in_header_hands_off_to_beta_id_home(self):
+        app = create_app({
+            "TESTING": True,
+            "SECRET_KEY": "id-handoff-test",
+            "BETA_START_LOOKUP_TOKEN": "id-handoff-test",
+            "TELEGRAM_BOT_USERNAME": "beta_test_bot",
+            "BETA_ID_HOME_URL": "https://id.businessbeta.ru",
+            "BETA_ID_SHARED": True,
+        })
+        account = {"id": 7, "password_version": 2}
+        with app.test_client() as client, patch.object(storage, "profile", return_value=account):
+            with client.session_transaction() as session:
+                session.update(profile_id=7, password_version=2)
+            page = client.get("/").get_data(as_text=True)
+            self.assertIn('action="/profile/beta-id"', page)
+            csrf = re.search(r'name="csrf_token" value="([^"]+)"', page)[1]
+            with patch.object(storage, "issue_beta_id_handoff", return_value="example-code") as issue:
+                self.assertEqual(client.post("/profile/beta-id").status_code, 400)
+                response = client.post("/profile/beta-id", data={"csrf_token": csrf})
+            issue.assert_called_once_with(7, 2)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.headers["Referrer-Policy"], "origin")
+            self.assertIn("https://id.businessbeta.ru", response.headers["Content-Security-Policy"])
+            self.assertEqual(response.headers["Cache-Control"], "no-store")
+            self.assertIn(b'action="https://id.businessbeta.ru/api/auth/main-site"', response.data)
+            self.assertIn(b'name="code" value="example-code"', response.data)
 
     def test_beta_id_login_on_domain_and_prefixed_ip(self):
         with patch.dict("os.environ", {"SITE_PREFIX": "/beta"}):

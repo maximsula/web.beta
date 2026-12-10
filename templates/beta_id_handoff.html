@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Открыть Beta ID{% endblock %}
+{% block scripts %}
+  <script defer src="{{ url_for('static', filename='beta-id-handoff.js') }}"></script>
+{% endblock %}
+{% block body %}
+<main class="wrap-wide" id="main">
+  <form id="beta-id-handoff" method="post" action="{{ action }}">
+    <input type="hidden" name="code" value="{{ code }}">
+    <button class="pill pill-primary" type="submit">Открыть Beta ID</button>
+  </form>
+</main>
+{% endblock %}

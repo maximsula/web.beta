@@ -22,6 +22,8 @@ def initialize():
         if shared():
             db.execute("SELECT 1 FROM beta_web.telegram_handoffs LIMIT 0")
             db.execute("SELECT 1 FROM beta_web.password_resets LIMIT 0")
+            if current_app.config["BETA_ID_HOME_URL"]:
+                db.execute("SELECT 1 FROM beta_web.beta_id_handoffs LIMIT 0")
         else:
             db.execute(SCHEMA.read_text(encoding="utf-8"))
 
@@ -102,6 +104,18 @@ def save_shared_name(db, user_id, fio):
 
 def code_hash(code):
     return hashlib.sha256(code.encode("ascii")).digest()
+
+
+def issue_beta_id_handoff(account_id, password_version):
+    code = secrets.token_urlsafe(32)
+    with connect() as db:
+        db.execute("DELETE FROM beta_web.beta_id_handoffs WHERE expires_at <= now()")
+        db.execute(
+            """INSERT INTO beta_web.beta_id_handoffs (code_hash, account_id, password_version)
+               VALUES (%s, %s, %s)""",
+            (code_hash(code), account_id, password_version),
+        )
+    return code
 
 
 def password_reset_tables():

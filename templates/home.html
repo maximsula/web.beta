@@ -7,9 +7,16 @@
   <canvas class="hero-art" id="hero-canvas" width="1726" height="1117" aria-hidden="true"></canvas>
   <nav class="wrap-wide hero-navigation" aria-label="Основная навигация">
     <a class="wordmark" href="{{ url_for('site.home') }}" aria-label=".Beta, главная">.Beta</a>
-    <a class="profile-link" href="{{ beta_id_register_url if beta_id_register_url and not account else url_for('site.profile') }}">
+    {% if account and beta_id_handoff_enabled %}
+    <form method="post" action="{{ url_for('site.open_beta_id') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="profile-link text-button" type="submit">Мой профиль</button>
+    </form>
+    {% else %}
+    <a class="profile-link" href="{{ beta_id_home_url or url_for('site.profile') }}">
       {{ 'Мой профиль' if account else 'Войти в профиль' }}
     </a>
+    {% endif %}
   </nav>
   <div class="wrap-wide hero-copy" id="main" tabindex="-1">
     <h1>От идеи до<br>работающего<br>бизнеса</h1>
