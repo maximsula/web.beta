@@ -8,6 +8,15 @@ CREATE TABLE IF NOT EXISTS profiles (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS password_version INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS password_resets (
+    account_id BIGINT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+    token_hash BYTEA NOT NULL UNIQUE,
+    requested_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at TIMESTAMPTZ NOT NULL DEFAULT (now() + interval '30 minutes')
+);
+
 CREATE TABLE IF NOT EXISTS telegram_handoffs (
     code_hash BYTEA PRIMARY KEY,
     profile_id BIGINT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,

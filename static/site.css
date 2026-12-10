@@ -277,6 +277,8 @@ h2 {
 .auth-back .pill-icon { transform: rotate(-135deg); }
 .auth-form h2 { margin-bottom: .95rem; font-size: 1.35rem; }
 .auth-form form { display: grid; gap: .68rem; }
+.auth-form form[hidden] { display: none; }
+.password-reset-link { justify-self: start; font-size: .88rem; }
 .auth-form input, .settings input:not([type=hidden]) {
   width: 100%;
   min-height: 2.8rem;

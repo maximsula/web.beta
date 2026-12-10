@@ -21,6 +21,7 @@ def initialize():
     with connect() as db:
         if shared():
             db.execute("SELECT 1 FROM beta_web.telegram_handoffs LIMIT 0")
+            db.execute("SELECT 1 FROM beta_web.password_resets LIMIT 0")
         else:
             db.execute(SCHEMA.read_text(encoding="utf-8"))
 
@@ -53,10 +54,10 @@ def credentials(email):
     with connect() as db:
         if shared():
             return db.execute(
-                "SELECT id, password_hash FROM public.users WHERE email = %s", (email,)
+                "SELECT id, password_hash, password_version FROM public.users WHERE email = %s", (email,)
             ).fetchone()
         return db.execute(
-            "SELECT id, password_hash FROM profiles WHERE email = %s", (email,)
+            "SELECT id, password_hash, password_version FROM profiles WHERE email = %s", (email,)
         ).fetchone()
 
 
@@ -64,7 +65,7 @@ def profile(profile_id):
     with connect() as db:
         if shared():
             return db.execute(
-                """SELECT u.id, u.email, u.telegram_id, p.first_name,
+                """SELECT u.id, u.email, u.telegram_id, u.password_version, p.first_name,
                           concat_ws(' ', nullif(p.last_name, ''), nullif(p.first_name, ''),
                                     nullif(p.middle_name, '')) AS fio
                    FROM public.users u LEFT JOIN public.profiles p ON p.user_id = u.id
@@ -72,7 +73,7 @@ def profile(profile_id):
                 (profile_id,),
             ).fetchone()
         return db.execute(
-            "SELECT id, fio, first_name, email, telegram_id FROM profiles WHERE id = %s",
+            "SELECT id, fio, first_name, email, telegram_id, password_version FROM profiles WHERE id = %s",
             (profile_id,),
         ).fetchone()
 
@@ -101,6 +102,49 @@ def save_shared_name(db, user_id, fio):
 
 def code_hash(code):
     return hashlib.sha256(code.encode("ascii")).digest()
+
+
+def password_reset_tables():
+    return ("public.users", "beta_web.password_resets") if shared() else ("profiles", "password_resets")
+
+
+def issue_password_reset(email):
+    token = secrets.token_urlsafe(32)
+    accounts, resets = password_reset_tables()
+    with connect() as db:
+        account = db.execute(
+            f"""INSERT INTO {resets} AS existing (account_id, token_hash)
+                SELECT id, %s FROM {accounts} WHERE email = %s AND password_hash IS NOT NULL
+                ON CONFLICT (account_id) DO UPDATE SET token_hash = EXCLUDED.token_hash,
+                    requested_at = EXCLUDED.requested_at, expires_at = EXCLUDED.expires_at
+                WHERE existing.requested_at <= now() - interval '2 minutes'
+                RETURNING account_id""",
+            (code_hash(token), email),
+        ).fetchone()
+    return token if account else None
+
+
+def password_reset_active(token):
+    _, resets = password_reset_tables()
+    with connect() as db:
+        return db.execute(
+            f"SELECT 1 FROM {resets} WHERE token_hash = %s AND expires_at > now()",
+            (code_hash(token),),
+        ).fetchone() is not None
+
+
+def replace_password(token, password_hash):
+    accounts, resets = password_reset_tables()
+    with connect() as db:
+        return db.execute(
+            f"""WITH claimed AS (
+                    DELETE FROM {resets} WHERE token_hash = %s AND expires_at > now() RETURNING account_id
+                )
+                UPDATE {accounts} AS account
+                SET password_hash = %s, password_version = account.password_version + 1
+                FROM claimed WHERE account.id = claimed.account_id RETURNING account.email""",
+            (code_hash(token), password_hash),
+        ).fetchone()
 
 
 def handoff_table():

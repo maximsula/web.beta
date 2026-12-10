@@ -6,6 +6,7 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 from app import PASSWORD_HASHER, create_app
+import password_reset
 import storage
 
 
@@ -23,7 +24,7 @@ class DomainLoginTests(unittest.TestCase):
 
         password = "A shared test password"
         email = "tester@example.test"
-        account = {"id": 7, "password_hash": PASSWORD_HASHER.hash(password)}
+        account = {"id": 7, "password_hash": PASSWORD_HASHER.hash(password), "password_version": 0}
         for origin, prefix in [("https://businessbeta.ru", ""), ("https://2.27.106.3", "/beta")]:
             with self.subTest(origin=origin), app.test_client() as client:
                 proxy = {"base_url": origin + prefix, "headers": {"X-Forwarded-Prefix": prefix}}
@@ -43,7 +44,12 @@ class DomainLoginTests(unittest.TestCase):
 class WebsiteTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.app = create_app({"TESTING": True, "SESSION_COOKIE_SECURE": False})
+        cls.app = create_app({
+            "TESTING": True,
+            "SESSION_COOKIE_SECURE": False,
+            "PASSWORD_RESET_ORIGIN": "https://beta.example.test",
+            "PASSWORD_RESET_FROM": "no-reply@beta.example.test",
+        })
         with cls.app.app_context():
             storage.initialize()
 
@@ -150,3 +156,38 @@ class WebsiteTests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=2) as pool:
             results = list(pool.map(lambda _: claim(), range(2)))
         self.assertEqual(sorted(results), [200, 404])
+
+    def test_password_reset_requires_the_email_link_and_revokes_the_previous_session(self):
+        self.register()
+        with self.app.test_client() as guest:
+            login_page = guest.get("/login")
+            self.assertNotIn("Сбросить пароль", login_page.get_data(as_text=True))
+            csrf = re.search(rb'name="csrf_token" value="([^"]+)"', login_page.data)[1].decode()
+            failed = guest.post("/login", data={"csrf_token": csrf, "email": self.email, "password": "incorrect"})
+            self.assertIn("Сбросить пароль", failed.get_data(as_text=True))
+
+            def deliver_immediately(task, email):
+                task(password_reset.mailbox(email))
+                return True
+
+            with patch.object(password_reset, "submit", side_effect=deliver_immediately), patch.object(password_reset, "send_message") as mail:
+                for email in (self.email, self.email, "missing@example.test"):
+                    result = guest.post("/forgot-password", data={"csrf_token": csrf, "email": email})
+                    self.assertIn("Если этот email привязан", result.get_data(as_text=True))
+                mail.assert_called_once()
+                token = re.search(r"https://beta\.example\.test/reset-password#([A-Za-z0-9_-]+)", mail.call_args.args[2])[1]
+
+                replacement = "A different test password"
+                data = {"csrf_token": csrf, "token": token, "password": replacement, "password_confirmation": replacement}
+                changed = guest.post("/reset-password", data=data)
+                self.assertEqual((changed.status_code, changed.location), (303, "/login"))
+                self.assertEqual(mail.call_count, 2)
+
+            self.assertNotIn("Настройки профиля", self.client.get("/profile").get_data(as_text=True))
+            login_page = guest.get("/login")
+            csrf = re.search(rb'name="csrf_token" value="([^"]+)"', login_page.data)[1].decode()
+            self.assertEqual(guest.post("/reset-password", data={**data, "csrf_token": csrf}).status_code, 400)
+            for candidate, status in ((self.password, 400), (replacement, 303)):
+                self.assertEqual(guest.post("/login", data={
+                    "csrf_token": csrf, "email": self.email, "password": candidate,
+                }).status_code, status)

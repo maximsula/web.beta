@@ -17,6 +17,7 @@
       </a>
       <h2 id="auth-title">{{ 'Создать аккаунт' if register else 'Войти в аккаунт' }}</h2>
       {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
+      {% for message in get_flashed_messages() %}<p class="form-status" role="status">{{ message }}</p>{% endfor %}
       <form method="post" action="{{ url_for('site.register' if register else 'site.login') }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         {% if register %}
@@ -31,6 +32,9 @@
         <input id="password" name="password" type="password" placeholder="Пароль"
                autocomplete="{{ 'new-password' if register else 'current-password' }}"
                {% if register %}minlength="8" maxlength="128"{% endif %} required>
+        {% if show_password_reset %}
+          <a class="profile-link password-reset-link" href="{{ url_for('site.forgot_password') }}">Сбросить пароль</a>
+        {% endif %}
         <button type="submit" class="pill pill-primary">{{ 'Создать аккаунт' if register else 'Войти' }}</button>
       </form>
     </section>

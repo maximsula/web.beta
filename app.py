@@ -10,6 +10,7 @@ from flask import (
     Flask,
     abort,
     current_app,
+    flash,
     g,
     redirect,
     render_template,
@@ -23,12 +24,14 @@ from pwdlib.exceptions import UnknownHashError
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
 
+import password_reset
 import storage
 
 site = Blueprint("site", __name__)
 FIO_PART = re.compile(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*")
 EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 START_CODE = re.compile(r"[A-Za-z0-9_-]{32}")
+RESET_TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 PASSWORD_HASHER = PasswordHash.recommended()
 
 
@@ -53,6 +56,9 @@ def create_app(config=None):
         TELEGRAM_BOT_USERNAME=os.getenv("TELEGRAM_BOT_USERNAME", "").strip().lstrip("@"),
         BETA_START_LOOKUP_TOKEN=os.getenv("BETA_START_LOOKUP_TOKEN", "").strip(),
         BETA_ID_PROFILE_URL=os.getenv("BETA_ID_PROFILE_URL", "").strip(),
+        PASSWORD_RESET_FROM=os.getenv("PASSWORD_RESET_FROM", "").strip(),
+        PASSWORD_RESET_ORIGIN=os.getenv("PASSWORD_RESET_ORIGIN", "").strip().rstrip("/"),
+        PASSWORD_RESET_SMTP_PORT=int(os.getenv("PASSWORD_RESET_SMTP_PORT", "25")),
         SESSION_COOKIE_NAME="beta_web_session",
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
@@ -63,6 +69,7 @@ def create_app(config=None):
     )
     if config:
         app.config.update(config)
+    app.config["PASSWORD_RESET_ENABLED"] = password_reset.configured(app.config)
     for key in ("SECRET_KEY", "BETA_START_LOOKUP_TOKEN"):
         if not app.config[key]:
             raise RuntimeError(f"Set {'APP_SECRET_KEY' if key == 'SECRET_KEY' else key} in .env")
@@ -114,8 +121,9 @@ def load_account_and_check_form():
             abort(400)
     if "profile_id" in session:
         g.account = storage.profile(session["profile_id"])
-        if g.account is None:
+        if g.account is None or session.get("password_version", 0) != g.account["password_version"]:
             session.clear()
+            g.account = None
 
 
 @site.after_request
@@ -159,9 +167,16 @@ def password_matches(password_hash, password):
     return check_password_hash(password_hash, password)
 
 
-def open_session(profile_id):
+def hash_password(password):
+    if current_app.config["BETA_ID_SHARED"]:
+        return PASSWORD_HASHER.hash(password)
+    return generate_password_hash(password)
+
+
+def open_session(profile_id, password_version=0):
     session.clear()
     session["profile_id"] = profile_id
+    session["password_version"] = password_version
     return redirect(url_for("site.profile"), code=303)
 
 
@@ -189,11 +204,7 @@ def register():
         elif not 8 <= len(password) <= 128:
             error = "Введите пароль длиной от 8 до 128 символов."
         else:
-            password_hash = (
-                PASSWORD_HASHER.hash(password) if current_app.config["BETA_ID_SHARED"]
-                else generate_password_hash(password)
-            )
-            account = storage.add_profile(*fio, email, password_hash)
+            account = storage.add_profile(*fio, email, hash_password(password))
             if account:
                 return open_session(account["id"])
             error = "Этот адрес уже зарегистрирован. Войдите в свой профиль."
@@ -208,9 +219,53 @@ def login():
         password = request.form.get("password", "")
         account = storage.credentials(email) if len(email) <= 254 and password else None
         if account and password_matches(account["password_hash"], password):
-            return open_session(account["id"])
+            return open_session(account["id"], account["password_version"])
         error = "Проверьте адрес электронной почты и пароль."
-    return render_template("auth.html", register=False, error=error), 400 if error else 200
+    return render_template(
+        "auth.html", register=False, error=error,
+        show_password_reset=bool(error) and current_app.config["PASSWORD_RESET_ENABLED"],
+    ), 400 if error else 200
+
+
+@site.route("/forgot-password", methods=["GET", "POST"])
+def forgot_password():
+    if not current_app.config["PASSWORD_RESET_ENABLED"]:
+        abort(404)
+    if request.method == "POST":
+        email = request.form.get("email", "").strip().lower()
+        if EMAIL.fullmatch(email) and len(email) <= 254:
+            if not password_reset.submit(password_reset.send_reset, email):
+                return render_template(
+                    "password_reset.html", step="request", error="Сервис занят. Попробуйте через минуту."
+                ), 503
+        return render_template("password_reset.html", step="sent")
+    return render_template("password_reset.html", step="request")
+
+
+@site.route("/reset-password", methods=["GET", "POST"])
+def reset_password():
+    if not current_app.config["PASSWORD_RESET_ENABLED"]:
+        abort(404)
+    if request.method == "GET":
+        return render_template("password_reset.html", step="reset")
+
+    token = request.form.get("token", "")
+    password = request.form.get("password", "")
+    if not RESET_TOKEN.fullmatch(token) or not storage.password_reset_active(token):
+        return render_template("password_reset.html", step="invalid"), 400
+    if not 8 <= len(password) <= 128:
+        error = "Введите пароль длиной от 8 до 128 символов."
+    elif password != request.form.get("password_confirmation", ""):
+        error = "Пароли не совпадают."
+    else:
+        account = storage.replace_password(token, hash_password(password))
+        if account is None:
+            return render_template("password_reset.html", step="invalid"), 400
+        session.clear()
+        password_reset.submit(password_reset.send_confirmation, account["email"])
+        flash("Пароль обновлён. Войдите с новым паролем.")
+        return redirect(url_for("site.login"), code=303)
+    return render_template("password_reset.html", step="reset", token=token, error=error), 400
 
 
 @site.post("/profile/settings")
